@@ -19,6 +19,10 @@ name: Build nginx-acme
         type: string
         default: ''
 
+  # 每日定时检查: 自动获取最新版本, 若对应 tag 已存在则跳过构建
+  schedule:
+    - cron: '0 20 * * *'  # UTC 20:00 = 北京时间次日 04:00
+
 permissions:
   contents: write
 
@@ -61,27 +65,43 @@ jobs:
             echo "Using: ${{ inputs.nginx_version }}"
           fi
 
+      - name: Check if already built
+        id: check
+        run: |
+          # 定时触发的 tag 含 OS 后缀, 此处按版本前缀匹配任意已发布变体
+          PREFIX="nginx-acme-${{ steps.acme.outputs.version }}-${{ steps.nginx.outputs.version }}-"
+          if git ls-remote --tags origin "refs/tags/${PREFIX}*" | grep -q "${PREFIX}"; then
+            echo "Tag ${PREFIX}* already exists, skipping build."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        if: steps.check.outputs.skip != 'true'
 
       - name: Build .so module
         uses: docker/build-push-action@v7
+        if: steps.check.outputs.skip != 'true'
         with:
           file: docker/nginx-acme.Dockerfile
           target: output
           outputs: type=local,dest=./output
           build-args: |
-            RUST_IMAGE=${{ inputs.base_image }}
+            RUST_IMAGE=${{ inputs.base_image || 'latest' }}
             NGINX_VERSION=${{ steps.nginx.outputs.version }}
             ACME_VERSION=${{ steps.acme.outputs.version }}
           no-cache: true
 
       - name: Inspect outputs
+        if: steps.check.outputs.skip != 'true'
         run: |
           ls -lh output/
 
       - name: Read OS ID
         id: osid
+        if: steps.check.outputs.skip != 'true'
         run: |
           OS_ID=$(cat output/os-id)
           echo "os_id=${OS_ID}" >> "$GITHUB_OUTPUT"
@@ -89,6 +109,7 @@ jobs:
 
       - name: Upload .so artifact
         uses: actions/upload-artifact@v7
+        if: steps.check.outputs.skip != 'true'
         with:
           name: ngx_http_acme_module.so
           path: output/ngx_http_acme_module.so
@@ -96,6 +117,7 @@ jobs:
 
       - name: Create release tag
         id: release
+        if: steps.check.outputs.skip != 'true'
         run: |
           TAG="nginx-acme-${{ steps.acme.outputs.version }}-${{ steps.nginx.outputs.version }}-${{ steps.osid.outputs.os_id }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -113,6 +135,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create GitHub Release
+        if: steps.check.outputs.skip != 'true'
         run: |
           TAG="${{ steps.release.outputs.tag }}"
           NOTES="- nginx-acme: v${{ steps.acme.outputs.version }}
