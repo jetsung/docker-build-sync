@@ -35,17 +35,23 @@ jobs:
 
       - name: Get nginx-acme latest version
         id: acme
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -z "${{ inputs.acme_version }}" ]; then
             echo "Fetching latest nginx-acme version..."
-            TAG=$(curl -fsSL https://api.github.com/repos/nginx/nginx-acme/releases/latest | jq -r '.tag_name')
+            TAG=$(gh api repos/nginx/nginx-acme/releases/latest --jq '.tag_name')
             VER="${TAG#v}"
-            echo "version=${VER}" >> "$GITHUB_OUTPUT"
-            echo "Latest: v${VER}"
           else
-            echo "version=${{ inputs.acme_version }}" >> "$GITHUB_OUTPUT"
-            echo "Using: v${{ inputs.acme_version }}"
+            VER="${{ inputs.acme_version }}"
+            echo "Using: v${VER}"
           fi
+          if [ -z "${VER}" ]; then
+            echo "::error::无法获取 nginx-acme 版本, 中止构建"
+            exit 1
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Version: v${VER}"
 
       - name: Resolve nginx version
         id: nginx
@@ -58,6 +64,10 @@ jobs:
               sort -t. -k1,1n -k2,2n -k3,3n -u | \
               awk -F. '$2 % 2 == 1' | \
               tail -1)
+            if [ -z "${VER}" ]; then
+              echo "::error::无法获取 nginx 最新主线版本, 中止构建"
+              exit 1
+            fi
             echo "version=${VER}" >> "$GITHUB_OUTPUT"
             echo "Latest mainline: ${VER}"
           else
